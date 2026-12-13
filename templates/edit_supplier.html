@@ -1,7 +1,8 @@
 {% extends "base.html" %} 
 {% block title %}Edit Supplier{% endblock %} 
 {% block content %} 
-<h1>Edit Supplier</h1> 
+<h1>Edit Supplier</h1>
+{% if error %}<p class="error-message">{{ error }}</p>{% endif %} 
 <form method="POST"> 
     <label>Supplier Code:</label> 
     <input type="text" name="supplier_code" value="{{ supplier.supplier_code }}" required> 
@@ -14,7 +15,7 @@
     <label>Email:</label> 
     <input type="email" name="email" value="{{ supplier.email }}"> 
     <label>Contact Number:</label> 
-    <input type="text" name="contact_number" value="{{ supplier.contact_number }}"> 
+    <input type="text" name="contact_number" value="{{ supplier.contact_number }}" inputmode="tel" oninput="this.value = this.value.replace(/[^0-9+\-() ]/g, '')">
     <label>Tax/Business Information:</label> 
     <input type="text" name="tax_info" value="{{ supplier.tax_info }}"> <br><br> 
     <button type="submit" class="btn">Update Supplier</button> 

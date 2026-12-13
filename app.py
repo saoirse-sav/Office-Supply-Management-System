@@ -73,6 +73,12 @@ def is_valid_date(value):
     except (ValueError, TypeError):
         return False
 
+
+def is_valid_contact_number(value):
+    # Contact numbers may only have digits and the usual phone symbols (no letters)
+    return all(ch in '0123456789+-() ' for ch in value)
+
+
 def write_audit_log(cursor, action, table_name=None, record_id=None, details=None, user_id=None):
     if user_id is None:
         user_id = session.get('user_id')
@@ -398,7 +404,7 @@ def edit_supply(supply_id):
 @app.route('/supplies/delete/<int:supply_id>')
 def delete_supply(supply_id):
     conn = get_connection()
-    cursor = conn.cursor()
+    cursor = conn.cursor(dictionary=True)
     cursor.execute('SELECT supply_name, supply_code FROM supplies WHERE supply_id=%s', (supply_id,))
     supply = cursor.fetchone()
     cursor.execute('DELETE FROM supplies WHERE supply_id=%s',(supply_id,))
@@ -457,6 +463,8 @@ def add_supplier():
         tax_info = request.form.get('tax_info', '').strip()
         if not code or not name:
             error = 'Supplier Code and Supplier Name are required.'
+        if error is None and not is_valid_contact_number(contact_number):
+            error = 'Contact Number must contain numbers only (no letters).'
         if error is None:
             cursor.execute('SELECT supplier_id FROM suppliers WHERE supplier_code=%s', (code,))
             if cursor.fetchone():
@@ -491,6 +499,8 @@ def edit_supplier(supplier_id):
         tax_info = request.form.get('tax_info', '').strip()
         if not code or not name:
             error = 'Supplier Code and Supplier Name are required.'
+        if error is None and not is_valid_contact_number(contact_number):
+            error = 'Contact Number must contain numbers only (no letters).'
         if error is None:
             cursor.execute('SELECT supplier_id FROM suppliers WHERE supplier_code=%s AND supplier_id<>%s', (code, supplier_id))
             if cursor.fetchone():
@@ -657,6 +667,7 @@ def employees():
 def add_employee(): 
     conn = get_connection() 
     cursor = conn.cursor(dictionary=True) 
+    error = None
     if request.method == 'POST': 
         first_name = request.form['first_name'] 
         last_name = request.form['last_name'] 
@@ -664,16 +675,19 @@ def add_employee():
         department_id = request.form['department_id'] 
         email = request.form['email'] 
         contact_number = request.form['contact_number'] 
-        cursor.execute('INSERT INTO employees (first_name, last_name, position, department_id, email, contact_number) VALUES (%s, %s, %s, %s, %s, %s)', (first_name, last_name, position, department_id, email, contact_number)) 
-        employee_id = cursor.lastrowid
-        write_audit_log(cursor, 'Create Employee', 'employees', employee_id, 'Created employee: ' + first_name + ' ' + last_name)
-        conn.commit() 
-        conn.close() 
-        return redirect('/employees') 
+        if not is_valid_contact_number(contact_number.strip()):
+            error = 'Contact Number must contain numbers only (no letters).'
+        else:
+            cursor.execute('INSERT INTO employees (first_name, last_name, position, department_id, email, contact_number) VALUES (%s, %s, %s, %s, %s, %s)', (first_name, last_name, position, department_id, email, contact_number)) 
+            employee_id = cursor.lastrowid
+            write_audit_log(cursor, 'Create Employee', 'employees', employee_id, 'Created employee: ' + first_name + ' ' + last_name)
+            conn.commit() 
+            conn.close() 
+            return redirect('/employees') 
     cursor.execute('SELECT * FROM departments WHERE status="Active"') 
     department_list = cursor.fetchall() 
     conn.close()
-    return render_template('add_employee.html', departments=department_list)
+    return render_template('add_employee.html', departments=department_list, error=error)
 
 
 @app.route('/requests')
@@ -878,14 +892,19 @@ def approval_levels():
     cursor = conn.cursor(dictionary=True)
     error = None
     if request.method == 'POST':
-        level_number = int(request.form['level_number'])
+        try:
+            level_number = int(request.form['level_number'])
+        except (ValueError, TypeError):
+            level_number = None
+            error = 'Level Number must be a whole number.'
         level_name = request.form['level_name']
-        cursor.execute('SELECT * FROM approval_levels WHERE level_number=%s', (level_number,))
-        if cursor.fetchone():
-            error = 'Level ' + str(level_number) + ' already exists.'
-        else:
-            cursor.execute('INSERT INTO approval_levels (level_number, level_name) VALUES (%s, %s)', (level_number, level_name))
-            conn.commit()
+        if error is None:
+            cursor.execute('SELECT * FROM approval_levels WHERE level_number=%s', (level_number,))
+            if cursor.fetchone():
+                error = 'Level ' + str(level_number) + ' already exists.'
+            else:
+                cursor.execute('INSERT INTO approval_levels (level_number, level_name) VALUES (%s, %s)', (level_number, level_name))
+                conn.commit()
     cursor.execute('SELECT * FROM approval_levels ORDER BY level_number')
     levels = cursor.fetchall()
     conn.close()
@@ -898,16 +917,21 @@ def edit_approval_level(level_id):
     cursor = conn.cursor(dictionary=True)
     error = None
     if request.method == 'POST':
-        level_number = int(request.form['level_number'])
+        try:
+            level_number = int(request.form['level_number'])
+        except (ValueError, TypeError):
+            level_number = None
+            error = 'Level Number must be a whole number.'
         level_name = request.form['level_name']
-        cursor.execute('SELECT * FROM approval_levels WHERE level_number=%s AND level_id<>%s', (level_number, level_id))
-        if cursor.fetchone():
-            error = 'Level ' + str(level_number) + ' already exists.'
-        else:
-            cursor.execute('UPDATE approval_levels SET level_number=%s, level_name=%s WHERE level_id=%s', (level_number, level_name, level_id))
-            conn.commit()
-            conn.close()
-            return redirect('/approval-levels')
+        if error is None:
+            cursor.execute('SELECT * FROM approval_levels WHERE level_number=%s AND level_id<>%s', (level_number, level_id))
+            if cursor.fetchone():
+                error = 'Level ' + str(level_number) + ' already exists.'
+            else:
+                cursor.execute('UPDATE approval_levels SET level_number=%s, level_name=%s WHERE level_id=%s', (level_number, level_name, level_id))
+                conn.commit()
+                conn.close()
+                return redirect('/approval-levels')
     cursor.execute('SELECT * FROM approval_levels WHERE level_id=%s', (level_id,))
     level = cursor.fetchone()
     conn.close()
@@ -1796,5 +1820,4 @@ def audit_logs():
     return render_template('audit_logs.html', logs=logs)
 
 if __name__ == '__main__':  
-    app.run(host="0.0.0.0", port=5500) 
-
+    app.run(host="0.0.0.0", port=5500)

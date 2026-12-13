@@ -7,8 +7,14 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from db import get_connection
 
 app = Flask(__name__)
-app.secret_key = os.environ.get('OSMS_SECRET_KEY', 'dev-only-key-change-before-deployment')
+# Render sets RENDER=true on its servers. There the secret key must come from the environment,
+# because the built-in dev key is public and would let anyone forge a login session.
+ON_RENDER = bool(os.environ.get('RENDER'))
+app.secret_key = os.environ.get('OSMS_SECRET_KEY') or ('' if ON_RENDER else 'dev-only-key-change-before-deployment')
+if not app.secret_key:
+    raise RuntimeError('Set the OSMS_SECRET_KEY environment variable (a long random text) before running on Render.')
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+app.config['SESSION_COOKIE_SECURE'] = ON_RENDER  # Render serves the site over HTTPS
 
 
 def render_error_page(code, title, message, status):
@@ -114,8 +120,8 @@ def home():
     category_labels, category_values = get_chart_data(cursor, 'SELECT COALESCE(supply_categories.category_name, "Uncategorized") AS chart_label, COUNT(*) AS chart_value FROM supplies LEFT JOIN supply_categories ON supplies.category_id = supply_categories.category_id GROUP BY supply_categories.category_name ORDER BY chart_value DESC')
     department_labels, department_values = get_chart_data(cursor, 'SELECT COALESCE(departments.department_name, "No department") AS chart_label, COUNT(*) AS chart_value FROM supply_requests LEFT JOIN departments ON supply_requests.department_id = departments.department_id GROUP BY departments.department_name ORDER BY chart_value DESC')
     monthly_labels, monthly_values = get_chart_data(cursor, 'SELECT CONCAT(YEAR(issuances.issuance_date), "-", LPAD(MONTH(issuances.issuance_date), 2, "0")) AS chart_label, SUM(issuance_items.issued_qty) AS chart_value FROM issuance_items JOIN issuances ON issuance_items.issuance_id = issuances.issuance_id WHERE issuances.issuance_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH) GROUP BY chart_label ORDER BY chart_label')
-    requested_labels, requested_values = get_chart_data(cursor, 'SELECT supplies.supply_name AS chart_label, SUM(request_items.requested_qty) AS chart_value FROM request_items JOIN supply_requests ON request_items.request_id = supply_requests.request_id JOIN supplies ON request_items.supply_id = supplies.supply_id WHERE supply_requests.status <> "Draft" GROUP BY supplies.supply_id ORDER BY chart_value DESC LIMIT 5')
-    issued_labels, issued_values = get_chart_data(cursor, 'SELECT supplies.supply_name AS chart_label, SUM(issuance_items.issued_qty) AS chart_value FROM issuance_items JOIN supplies ON issuance_items.supply_id = supplies.supply_id GROUP BY supplies.supply_id ORDER BY chart_value DESC LIMIT 5')
+    requested_labels, requested_values = get_chart_data(cursor, 'SELECT supplies.supply_name AS chart_label, SUM(request_items.requested_qty) AS chart_value FROM request_items JOIN supply_requests ON request_items.request_id = supply_requests.request_id JOIN supplies ON request_items.supply_id = supplies.supply_id WHERE supply_requests.status <> "Draft" GROUP BY supplies.supply_id, supplies.supply_name ORDER BY chart_value DESC LIMIT 5')
+    issued_labels, issued_values = get_chart_data(cursor, 'SELECT supplies.supply_name AS chart_label, SUM(issuance_items.issued_qty) AS chart_value FROM issuance_items JOIN supplies ON issuance_items.supply_id = supplies.supply_id GROUP BY supplies.supply_id, supplies.supply_name ORDER BY chart_value DESC LIMIT 5')
     cursor.execute('SELECT CONCAT(YEAR(created_at), "-", LPAD(MONTH(created_at), 2, "0")) AS chart_label, SUM(CASE WHEN transaction_type = "Stock In" THEN quantity ELSE 0 END) AS stock_in, SUM(CASE WHEN transaction_type = "Issued" THEN ABS(quantity) ELSE 0 END) AS stock_out FROM inventory_transactions WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH) GROUP BY chart_label ORDER BY chart_label')
     movement_rows = cursor.fetchall()
     movement_labels = [row['chart_label'] for row in movement_rows]
